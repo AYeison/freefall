@@ -121,8 +121,15 @@ pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-r
 
 /// The flags that take no value (`parse_args`): one after a value-taking
 /// flag means the value is missing, so it is never eaten as that value.
-pub const CLIENT_FLAGS: [&str; 7] =
-    ["--fake", "--yes", "--act", "--confirm-ask", "--confirm-yes", "--help", "-h"];
+pub const CLIENT_FLAGS: [&str; 7] = [
+    "--fake",
+    "--yes",
+    "--act",
+    "--confirm-ask",
+    "--confirm-yes",
+    "--help",
+    "-h",
+];
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
