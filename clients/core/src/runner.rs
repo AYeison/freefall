@@ -41,6 +41,9 @@ pub struct Args {
     /// Ask each `confirm.request` in the terminal (`--confirm-ask`); the
     /// default denies them all, like every other client without a UI.
     pub confirm_ask: bool,
+    /// Approve every `confirm.request` (`--confirm-yes`): the run never
+    /// stops to ask. The gate's plain refusals still stop it.
+    pub confirm_yes: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -54,6 +57,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         yes: false,
         drive_consent: false,
         confirm_ask: false,
+        confirm_yes: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -68,6 +72,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--yes" => a.yes = true,
             "--act" => a.drive_consent = true,
             "--confirm-ask" => a.confirm_ask = true,
+            "--confirm-yes" => a.confirm_yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -99,10 +104,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
+    if a.confirm_ask && a.confirm_yes {
+        return Err("--confirm-ask and --confirm-yes are opposites: pick one".into());
+    }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act] [--confirm-ask]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act] [--confirm-ask] [--confirm-yes]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -247,6 +255,11 @@ pub fn run_with_output(
         // or nothing does and the command is denied as with --confirm-ask
         // left out.
         cfg.confirm = ConfirmPolicy::Ask;
+    } else if a.confirm_yes {
+        // Every confirmation approves; the gate's plain refusals still stop
+        // the run. A deliberate yes to the middle tier, on par with --yes
+        // for the recipients.
+        cfg.confirm = ConfirmPolicy::Approve;
     }
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
@@ -708,6 +721,9 @@ mod tests {
     fn confirm_ask_is_a_flag() {
         assert!(parse_args(&s(&["--confirm-ask"])).unwrap().confirm_ask);
         assert!(!parse_args(&s(&[])).unwrap().confirm_ask);
+        let err = parse_args(&s(&["--confirm-ask", "--confirm-yes"])).unwrap_err();
+        assert!(err.contains("opposites"), "{err}");
+        assert!(parse_args(&s(&["--confirm-yes"])).unwrap().confirm_yes);
     }
 
     #[test]
