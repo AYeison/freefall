@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends};
+use crate::consent;
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -199,6 +200,20 @@ impl<T: Transport> Client<T> {
 
     fn binding(&self) -> Option<TargetBinding> {
         self.cfg.scope.binding()
+    }
+
+    /// The terminal question of `ConfirmPolicy::Ask`. A yes approves; the
+    /// countdown the brain names goes into the prompt, and no terminal (a
+    /// piped stdin, a Start menu launch) denies, like `ConfirmPolicy::Deny`.
+    fn ask_confirm(r: &ConfirmRequest) -> bool {
+        let question = format!(
+            "Freefall asks to confirm: {} ({} s to answer). Run it? [y/N] ",
+            r.summary, r.countdown_s
+        );
+        matches!(
+            consent::ask_terminal(&question).as_deref().map(str::trim),
+            Some(a) if a.eq_ignore_ascii_case("y") || a.eq_ignore_ascii_case("yes")
+        )
     }
 
     /// Send `session.create` and wait for `session.created`.
@@ -427,7 +442,11 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = match self.cfg.confirm {
+                    ConfirmPolicy::Approve => !self.stopped,
+                    ConfirmPolicy::Ask => !self.stopped && Self::ask_confirm(r),
+                    ConfirmPolicy::Deny => false,
+                };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,

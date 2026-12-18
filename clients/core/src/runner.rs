@@ -19,6 +19,7 @@ use crate::fakes;
 use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
+use crate::safety::ConfirmPolicy;
 use crate::session::{ANOTHER_FREEFALL, Client, ClientConfig, UserMonitor};
 use crate::transport::{Transport, WsTransport};
 
@@ -37,6 +38,9 @@ pub struct Args {
     /// and this one are separate: capturing the screen and acting on the
     /// desktop are different risks, and acting is never remembered.
     pub drive_consent: bool,
+    /// Ask each `confirm.request` in the terminal (`--confirm-ask`); the
+    /// default denies them all, like every other client without a UI.
+    pub confirm_ask: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -49,6 +53,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         seconds: 30,
         yes: false,
         drive_consent: false,
+        confirm_ask: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -62,6 +67,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--act" => a.drive_consent = true,
+            "--confirm-ask" => a.confirm_ask = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -96,7 +102,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act] [--confirm-ask]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -235,6 +241,12 @@ pub fn run_with_output(
         };
         consent::drive(a.drive_consent, ask, &mut output)?;
         cfg.drive_consent = true;
+    }
+    if a.confirm_ask {
+        // The brain's gate asked and no UI answers here: the terminal does,
+        // or nothing does and the command is denied as with --confirm-ask
+        // left out.
+        cfg.confirm = ConfirmPolicy::Ask;
     }
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
@@ -690,6 +702,47 @@ mod tests {
     fn yes_is_a_flag() {
         assert!(parse_args(&s(&["--yes"])).unwrap().yes);
         assert!(!parse_args(&s(&[])).unwrap().yes);
+    }
+
+    #[test]
+    fn confirm_ask_is_a_flag() {
+        assert!(parse_args(&s(&["--confirm-ask"])).unwrap().confirm_ask);
+        assert!(!parse_args(&s(&[])).unwrap().confirm_ask);
+    }
+
+    #[test]
+    fn an_asked_confirmation_with_no_terminal_denies() {
+        use crate::protocol::{encode, ev};
+        use crate::transport::mem_pair;
+        use serde_json::json;
+
+        let (transport, mut brain) = mem_pair();
+        let mut cfg = ClientConfig::new("test");
+        cfg.confirm = ConfirmPolicy::Ask;
+        let mut c = Client::new(cfg, transport, fakes::backends(None).0);
+        let created = json!({"session": "s_1", "brain": "test"});
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+            .unwrap();
+        c.start(Duration::from_secs(1)).unwrap();
+        let confirm = json!({"confirm_id": "k_1", "summary": "press return", "countdown_s": 5.0});
+        brain
+            .send_text(encode(ev::CONFIRM_REQUEST, Some("s_1"), 1.0, 2, &confirm))
+            .unwrap();
+        // The test's stdin is not a terminal: nobody can answer, so the
+        // reply denies, like ConfirmPolicy::Deny.
+        let mut reply = |id: u64| {
+            let Ok(Some(crate::transport::Incoming::Text(t))) = brain.recv(Duration::from_secs(1)) else {
+                panic!("no message after {id}");
+            };
+            t
+        };
+        assert!(reply(0).contains("session.create"));
+        // pump delivers the request to the session, which answers at once.
+        let _ = c.pump(Duration::from_secs(1)).unwrap();
+        let sent = reply(2);
+        assert!(sent.contains("confirm.reply"), "{sent}");
+        assert!(sent.contains("\"approved\":false"), "{sent}");
     }
 
     #[test]

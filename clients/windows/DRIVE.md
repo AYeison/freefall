@@ -72,7 +72,10 @@ hand-started brain (`freefall serve` in a terminal) closes the session with
 app's own launcher grants it by the owner handshake, with no config.
 
 1. `--mode drive --act --text "open Notepad and type hello"` — text arrives
-   once, in order (the KEYEVENTF_UNICODE pacing, public #1260).
+   once, in order (the KEYEVENTF_UNICODE pacing, public #1260). Add
+   `--confirm-ask` when the decider marks a command confirm-worthy: without
+   it the headless client denies every confirmation and the run stops at
+   the first one.
 2. Hold Shift by hand while a line types: the batch must be refused and the
    modifier never enters the text.
 3. Press Esc twice mid-type: typing stops within one character, and the
