@@ -768,7 +768,7 @@ mod tests {
         use serde_json::json;
 
         let (transport, mut brain) = mem_pair();
-        let (backends, h) = fakes::backends(Some(FAKE_TARGET));
+        let (backends, _h) = fakes::backends(Some(FAKE_TARGET));
         let mut c = Client::new(ClientConfig::new("test"), transport, backends);
         let created = json!({"session": "s_1", "brain": "test"});
         brain
