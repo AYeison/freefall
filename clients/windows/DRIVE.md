@@ -61,9 +61,18 @@ What it does differently, and what this client takes or keeps:
 ## Validating on a real Windows desktop
 
 Every mechanism above is built and tested with fakes (`cargo test -p
-freefall-client-core`, `pytest tests/test_drive_draw_and_turns.py`). None
-has run against a real desktop yet. Before shipping drive to users, run
-this checklist on Windows 11, in a VM or a spare account:
+freefall-client-core`, `pytest tests/test_drive_draw_and_turns.py`).
+
+**Validated on a real Windows 11 desktop (2026-12-17)**: a drive run
+opened Notepad and typed `hello` end to end — brain Kimi K3.1 Pro or
+Nemotron Super VL over NVIDIA's hosted catalog, decider Nemotron 3.5
+Decision 8B on the same catalog, `--mode drive --act --confirm-yes`.
+Along the way the desktop run found and fixed two gaps this file's
+checklist had not reached: a hand-started brain needs `drive_allowed`
+(above), and a slow brain plans on frames a fast capture loop evicted
+(the client now keeps 256 mappings and maps an evicted seq it once sent
+on the newest frame; a seq it never sent still fails). Steps 2-8 below
+remain to be run deliberately.
 
 First, the brain must allow drive to a client it did not start itself: a
 hand-started brain (`freefall serve` in a terminal) closes the session with
