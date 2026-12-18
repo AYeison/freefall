@@ -56,7 +56,7 @@ if (-not (Test-Path $client)) {
 
 $brainHere = $false
 if (-not (Test-Port $brainPort)) {
-    Write-Host "No brain answers on port $brainPort: starting one in its own window..."
+    Write-Host "No brain answers on port ${brainPort}: starting one in its own window..."
     $python = (Get-Command python).Source
     Start-Process $python -ArgumentList "-m", "freefall.cli", "serve" -WindowStyle Minimized
     $started = $false
