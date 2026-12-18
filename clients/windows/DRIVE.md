@@ -63,6 +63,17 @@ What it does differently, and what this client takes or keeps:
 Every mechanism above is built and tested with fakes (`cargo test -p
 freefall-client-core`, `pytest tests/test_drive_draw_and_turns.py`).
 
+One command wraps the whole source-clone flow (start a brain when none
+answers, build the client when the binary is missing, then run the task):
+
+```powershell
+cd clients\windows
+.\drive.ps1 "open Notepad and type hello"
+```
+
+`.\drive.ps1 -?` shows the switches (`-Confirm ask` to be asked at each
+confirmation, `-Private notepad` to stay inside one app).
+
 **Validated on a real Windows 11 desktop (2026-12-17)**: a drive run
 opened Notepad and typed `hello` end to end — brain Kimi K3.1 Pro or
 Nemotron Super VL over NVIDIA's hosted catalog, decider Nemotron 3.5
