@@ -72,7 +72,8 @@ cd clients\windows
 ```
 
 `.\drive.ps1 -?` shows the switches (`-Confirm ask` to be asked at each
-confirmation, `-Private notepad` to stay inside one app).
+confirmation, `-Private notepad` to stay inside one app, `-Loop` to keep
+giving orders over the same brain until an empty line).
 
 **Validated on a real Windows 11 desktop (2026-12-17)**: a drive run
 opened Notepad and typed `hello` end to end — brain Kimi K3.1 Pro or

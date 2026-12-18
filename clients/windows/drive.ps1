@@ -5,8 +5,11 @@
 # Starts the brain when nothing listens at the brain URL, builds the client
 # when the release binary is missing, then runs the task in drive mode with
 # the confirmations approved (--confirm-yes: the gate's plain refusals still
-# stop the run). Switches:
+# stop the run). With -Loop it keeps asking for tasks and runs each one over
+# the same brain: the sharing consent is remembered per recipient, so from
+# the second task on you just type the next order. Switches:
 #
+#   -Loop           keep asking for tasks until an empty line
 #   -Seconds N      task budget (default 600; hosted models answer slowly)
 #   -Private NAME   act only inside one app's windows, e.g. -Private notepad
 #   -Brain URL      another brain address (default ws://127.0.0.1:8765/v1/session)
@@ -18,6 +21,7 @@
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [string]$Task,
+    [switch]$Loop,
     [int]$Seconds = 600,
     [string]$Private,
     [string]$Brain = "ws://127.0.0.1:8765/v1/session",
@@ -80,8 +84,24 @@ switch ($Confirm) {
 }
 
 Write-Host ""
-& $client @flags
-$code = $LASTEXITCODE
+$code = 0
+$i = 0
+do {
+    if ($Loop -and $i -gt 0) {
+        $Task = Read-Host "Next task for the agent? (empty = exit)"
+        if ([string]::IsNullOrWhiteSpace($Task)) { break }
+    }
+    $flags = @("--mode", "drive", "--act", "--seconds", "$Seconds", "--brain", $Brain, "--text", $Task)
+    if ($Private) { $flags += @("--private", $Private) }
+    switch ($Confirm) {
+        "yes"  { $flags += "--confirm-yes" }
+        "ask"  { $flags += "--confirm-ask" }
+        "deny" { }
+    }
+    & $client @flags
+    $code = $LASTEXITCODE
+    $i = 1
+} while ($Loop)
 if ($brainHere) {
     Write-Host "`nThe brain this run started keeps running in its own window (taskbar)."
 }
