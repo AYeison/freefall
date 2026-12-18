@@ -33,6 +33,10 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Consent to real input in drive mode (`--act`). The sharing consent
+    /// and this one are separate: capturing the screen and acting on the
+    /// desktop are different risks, and acting is never remembered.
+    pub drive_consent: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -44,6 +48,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        drive_consent: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -56,20 +61,29 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--act" => a.drive_consent = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
+    // Drive acts for real (tagged SendInput, keys.rs). The client asks for
+    // the acting consent at run time (consent::drive, before anything is
+    // sent); --act answers it on the command line for scripted runs. What
+    // the #55 review asked for — held keys released on Esc twice, takeover
+    // polling before every command, Private-mode input kept on the target —
+    // is built and tested with fakes (plan::Held, Client::poll_user,
+    // keys::require_on_target); none has run on a real Windows desktop yet,
+    // so the first public drive build should say so.
     if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+        if a.fake {
+            return Err("--fake never acts: drive mode needs a real run".into());
+        }
+        if a.text.is_none() {
+            return Err("drive mode acts for real: add --text with the task".into());
+        }
+    }
+    if a.drive_consent && a.mode != Mode::Drive {
+        return Err("--act only means something with --mode drive".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
@@ -82,7 +96,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -210,6 +224,18 @@ pub fn run_with_output(
         return Err(TASK_TIMEOUT.into());
     }
     let mut cfg = ClientConfig::new(client_name);
+    // Drive acts for real: the acting consent comes before anything is sent,
+    // not even a connection, and unlike the sharing consent it is never kept
+    // for a later run.
+    if a.mode == Mode::Drive {
+        let ask: consent::Ask = if a.drive_consent {
+            Box::new(|_| None)
+        } else {
+            Box::new(consent::ask_terminal)
+        };
+        consent::drive(a.drive_consent, ask, &mut output)?;
+        cfg.drive_consent = true;
+    }
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
@@ -664,6 +690,75 @@ mod tests {
     fn yes_is_a_flag() {
         assert!(parse_args(&s(&["--yes"])).unwrap().yes);
         assert!(!parse_args(&s(&[])).unwrap().yes);
+    }
+
+    #[test]
+    fn act_is_a_flag_for_drive_only() {
+        let a = parse_args(&s(&["--mode", "drive", "--text", "t", "--act"])).unwrap();
+        assert!(a.drive_consent);
+        assert_eq!(a.mode, Mode::Drive);
+        let err = parse_args(&s(&["--act"])).unwrap_err();
+        assert!(err.contains("--act only means something with --mode drive"), "{err}");
+    }
+
+    #[test]
+    fn drive_needs_a_task_and_a_real_run() {
+        let err = parse_args(&s(&["--mode", "drive"])).unwrap_err();
+        assert!(err.contains("add --text"), "{err}");
+        let err = parse_args(&s(&["--fake", "--mode", "drive", "--text", "t"])).unwrap_err();
+        assert!(err.contains("--fake never acts"), "{err}");
+    }
+
+    #[test]
+    fn drive_asks_and_takes_a_typed_word() {
+        let mut out = Vec::new();
+        let asked: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let log = asked.clone();
+        let ask: consent::Ask = Box::new(move |q: &str| {
+            log.borrow_mut().push(q.to_string());
+            Some("act\n".into())
+        });
+        consent::drive(false, ask, &mut |l| out.push(l)).unwrap();
+        assert_eq!(out, ["drive: accepted"]);
+        assert!(asked.borrow()[0].contains("Esc twice"), "{:?}", asked.borrow());
+    }
+
+    #[test]
+    fn drive_refuses_anything_but_the_word() {
+        for answer in [Some("n\n"), Some("yes\n"), Some("\n"), None] {
+            let mut out = Vec::new();
+            let answer = std::cell::RefCell::new(answer.map(String::from));
+            let err = consent::drive(false, Box::new(move |_| answer.borrow_mut().take()), &mut |l| {
+                out.push(l)
+            })
+            .unwrap_err();
+            assert_eq!(err, "drive refused: nothing was sent and nothing was acted", "{out:?}");
+        }
+        let mut out = Vec::new();
+        consent::drive(true, Box::new(|_| None), &mut |l| out.push(l)).unwrap();
+        assert_eq!(out, ["drive: accepted with --act"]);
+    }
+
+    #[test]
+    fn a_drive_run_says_its_consent_and_creates_the_session() {
+        let (url, brain) = stub_brain(anthropic_brain());
+        let a = parse_args(&s(&[
+            "--brain",
+            &url,
+            "--text",
+            "open notepad",
+            "--mode",
+            "drive",
+            "--act",
+            "--seconds",
+            "5",
+        ]))
+        .unwrap();
+        let mut out = Vec::new();
+        run_with_output("test", &a, fakes::backends(None).0, RunHooks::fake(), |l| out.push(l)).unwrap();
+        let got = brain.join().unwrap();
+        assert!(out.contains(&"drive: accepted with --act".to_string()), "{out:?}");
+        assert_eq!(got.kinds[0], crate::protocol::ev::SESSION_CREATE);
     }
 
     #[test]
