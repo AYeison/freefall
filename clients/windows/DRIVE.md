@@ -65,6 +65,12 @@ freefall-client-core`, `pytest tests/test_drive_draw_and_turns.py`). None
 has run against a real desktop yet. Before shipping drive to users, run
 this checklist on Windows 11, in a VM or a spare account:
 
+First, the brain must allow drive to a client it did not start itself: a
+hand-started brain (`freefall serve` in a terminal) closes the session with
+`invalid session.create or missing consent` unless the user config sets
+`drive_allowed = true` (`~/.config/freefall/config.toml`; public #958). The
+app's own launcher grants it by the owner handshake, with no config.
+
 1. `--mode drive --act --text "open Notepad and type hello"` — text arrives
    once, in order (the KEYEVENTF_UNICODE pacing, public #1260).
 2. Hold Shift by hand while a line types: the batch must be refused and the
