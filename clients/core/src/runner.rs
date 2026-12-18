@@ -61,7 +61,14 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+        // A valueless flag after a value-taking flag is a missing value, not
+        // a value that happens to look like a flag: `--text --act` once left
+        // text = Some("--act") with no acting consent.
+        let mut value = || match it.next().cloned() {
+            Some(v) if CLIENT_FLAGS.contains(&v.as_str()) => Err(format!("{flag} needs a value")),
+            Some(v) => Ok(v),
+            None => Err(format!("{flag} needs a value")),
+        };
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
@@ -111,6 +118,11 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--act] [--confirm-ask] [--confirm-yes]";
+
+/// The flags that take no value (`parse_args`): one after a value-taking
+/// flag means the value is missing, so it is never eaten as that value.
+pub const CLIENT_FLAGS: [&str; 7] =
+    ["--fake", "--yes", "--act", "--confirm-ask", "--confirm-yes", "--help", "-h"];
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -724,6 +736,25 @@ mod tests {
         let err = parse_args(&s(&["--confirm-ask", "--confirm-yes"])).unwrap_err();
         assert!(err.contains("opposites"), "{err}");
         assert!(parse_args(&s(&["--confirm-yes"])).unwrap().confirm_yes);
+    }
+
+    #[test]
+    fn a_valueless_flag_after_a_value_flag_is_a_missing_value() {
+        // `--text --confirm-ask` once returned text = Some("--confirm-ask")
+        // with no confirmation policy set.
+        for args in [
+            s(&["--text", "--confirm-ask"]),
+            s(&["--text", "--confirm-yes"]),
+            s(&["--text", "--act"]),
+        ] {
+            let err = parse_args(&args).unwrap_err();
+            assert_eq!(err, "--text needs a value", "{err}");
+        }
+        let err = parse_args(&s(&["--mode", "--act"])).unwrap_err();
+        assert_eq!(err, "--mode needs a value");
+        // A request that mentions a flag inside its text still works.
+        let a = parse_args(&s(&["--text", "explain --confirm-ask"])).unwrap();
+        assert_eq!(a.text.as_deref(), Some("explain --confirm-ask"));
     }
 
     #[test]
