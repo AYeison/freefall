@@ -762,6 +762,44 @@ mod tests {
     }
 
     #[test]
+    fn a_command_on_an_evicted_frame_maps_on_the_newest_one() {
+        use crate::protocol::{encode, ev};
+        use crate::transport::mem_pair;
+        use serde_json::json;
+
+        let (transport, mut brain) = mem_pair();
+        let (backends, h) = fakes::backends(Some(FAKE_TARGET));
+        let mut c = Client::new(ClientConfig::new("test"), transport, backends);
+        let created = json!({"session": "s_1", "brain": "test"});
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+            .unwrap();
+        c.start(Duration::from_secs(1)).unwrap();
+        // More captures than the client keeps: seq 1 is long gone.
+        for _ in 0..300 {
+            c.capture_once().unwrap();
+        }
+        let seq = c.log.len(); // placate the linter; the real assert is the run below
+        let _ = seq;
+        let commands =
+            json!({"cmds": [{"cmd_id": "c_1", "line": "click 10 10", "seq": 1, "frame_seq": 1, "mode": "dry-run"}]});
+        brain
+            .send_text(encode(ev::COMMANDS, Some("s_1"), 1.0, 2, &commands))
+            .unwrap();
+        let _ = c.pump(Duration::from_secs(1)).unwrap();
+        assert!(
+            c.log.iter().any(|l| l.contains("frame 1 is gone")),
+            "the eviction is said: {:?}",
+            c.log
+        );
+        assert!(
+            !c.log.iter().any(|l| l.contains("bad_command")),
+            "the command did not fail: {:?}",
+            c.log
+        );
+    }
+
+    #[test]
     fn act_is_a_flag_for_drive_only() {
         let a = parse_args(&s(&["--mode", "drive", "--text", "t", "--act"])).unwrap();
         assert!(a.drive_consent);
